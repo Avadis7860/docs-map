@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "docs-map"
+version = "0.1.0"
+description = "Index de doc markdown déterministe et interrogeable par un agent (sections + ancres) — 5e frère de code-map/front-map, prêt à injecter dans un prompt worker."
+readme = "README.md"
+requires-python = ">=3.11"  # tomllib stdlib (config .docsmap.toml sans dépendance)
+license = { file = "LICENSE" }
+authors = [{ name = "AvAgency", email = "contact@avagency.pro" }]
+keywords = ["docs-map", "documentation", "markdown", "retrieval", "prompt-context"]
+# Cœur stdlib-pur : AUCUNE dépendance, ni obligatoire ni optionnelle. Découper des headings markdown =
+# `re` + `pathlib`. Installable partout, offline, sans compilation native → coût d'injection quasi nul.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+
+[project.scripts]
+docsmap = "docsmap.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Avadis7860/docs-map"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/docsmap"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["docsmap"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+# Les fixtures contiennent une mini-arbo docs/ d'échantillon (des .md) qui NE sont PAS des tests —
+# on les lit, on ne les collecte pas.
+norecursedirs = ["fixtures"]

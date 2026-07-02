@@ -1,0 +1,15 @@
+# .docsmap.toml — configuration d'un repo cible (échantillon commenté / valeurs = défauts).
+#
+# Ce fichier vit à la RACINE du repo dont docs-map indexe la prose. Sans lui, docs-map applique les
+# défauts génériques (toute la prose sous `docs/`, motif `**/*.md`). Il sert aussi de repère de racine.
+# Les flags CLI (`--root`) le complètent.
+
+[sources]
+# Racine de la prose markdown à indexer (relative à la racine du repo).
+docs = "docs"
+
+# Motif des fichiers sous `docs` (récursif). N'indexe que du markdown (carte de headings).
+glob = "**/*.md"
+
+# Fichiers markdown SUPPLÉMENTAIRES hors `docs` à inclure (ex. le README racine). Vide par défaut.
+extra = []
