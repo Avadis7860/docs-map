@@ -15,17 +15,62 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from docsmap import __version__
 from docsmap.config import INDEX_DIRNAME, Config
 from docsmap.core import roots
 
+_borrow_warned = False
 
-def _resolve(root_opt: str | None) -> tuple[Path, Path, Config]:
-    """Résout (racine, dossier d'index, config) pour toute sous-commande."""
+
+def _sentinel() -> str:
+    """Marqueur « un build a réellement tourné » : le manifest — la même constante que `check` interroge
+    déjà, pas une sentinelle neuve. Import **paresseux** et **sans duplication**, donc rien qui dérive."""
+    from docsmap.build import MANIFEST_NAME
+    return MANIFEST_NAME
+
+
+def _warn_borrow(main_root: Path) -> None:
+    """Annonce l'emprunt d'index sur **stderr** — le JSON de stdout n'est pas touché. Le schéma et les
+    signatures du CLI sont un contrat inter-consommateurs (`docsmap-index-v1`, cf. `docs/architecture.md`
+    § Schéma figé) : une information d'ergonomie CLI n'a pas à y entrer. Invariant maison respecté : jamais
+    de cap silencieux, toute borne se signale.
+
+    Émis **une seule fois par invocation** de `main()` (qui remet le drapeau à zéro) : `main()` re-résout
+    pour sa garde `needs_index`, le message sortirait sinon en double."""
+    global _borrow_warned
+    if _borrow_warned:
+        return
+    _borrow_warned = True
+    print(f"⚠ index emprunté au répertoire principal ({main_root})", file=sys.stderr)
+    print("  → ne voit pas la doc de cette worktree ; `docsmap build` pour l'à-jour", file=sys.stderr)
+
+
+def _resolve(root_opt: str | None, *, borrow: bool = False) -> tuple[Path, Path, Config]:
+    """Résout (racine, dossier d'index, config) pour toute sous-commande.
+
+    `borrow=True` (verbes de **lecture** seulement) : dans une worktree liée SANS index propre — les index
+    dérivés ne sont pas versionnés, `git worktree add` ne les emporte donc pas — on lit celui du répertoire
+    de travail principal plutôt que de laisser l'appelant lire `docs/` en bloc. L'emprunt s'annonce sur
+    stderr (fraîcheur : l'index du principal ignore la doc écrite dans la worktree).
+
+    Deux exclusions **délibérées**, toutes deux par le même critère « que fait ce verbe de `index_dir` ? » :
+
+    - `build` **écrit** — emprunter reviendrait à écrire l'index de la feature dans le répertoire principal
+      (corruption silencieuse de celui de `dev`). Le critère est l'écriture, jamais le nom du verbe.
+    - `check` **diagnostique l'index local** — répondre avec celui du principal transformerait « tu n'as pas
+      d'index ici » en verdict vert sur l'index d'un autre. Il porte déjà son `ok:false` honnête.
+    """
     root = roots.project_root(root_opt)
-    return root, root / INDEX_DIRNAME, Config.load(root)
+    index_dir = root / INDEX_DIRNAME
+    if borrow and not (index_dir / _sentinel()).is_file():
+        main_root = roots.main_worktree_root(root)
+        if main_root is not None and (main_root / INDEX_DIRNAME / _sentinel()).is_file():
+            _warn_borrow(main_root)
+            index_dir = main_root / INDEX_DIRNAME
+    return root, index_dir, Config.load(root)
 
 
 def _emit(data: dict) -> int:
@@ -35,25 +80,31 @@ def _emit(data: dict) -> int:
 
 def _cmd_build(a: argparse.Namespace) -> int:
     from docsmap import build as build_mod
+
+    # PAS d'emprunt : `build` ÉCRIT dans `index_dir`. Emprunter y écrirait l'index de cette worktree dans
+    # le répertoire principal — la corruption exacte que la garde vise.
     root, index_dir, cfg = _resolve(a.root)
     return _emit(build_mod.build(root, index_dir, cfg, force=a.force))
 
 
 def _cmd_where(a: argparse.Namespace) -> int:
     from docsmap import query
-    _, index_dir, _ = _resolve(a.root)
+    _, index_dir, _ = _resolve(a.root, borrow=True)
     return _emit(query.where(index_dir, a.intent, top_k=a.top_k))
 
 
 def _cmd_sections(a: argparse.Namespace) -> int:
     from docsmap import query
-    _, index_dir, _ = _resolve(a.root)
+    _, index_dir, _ = _resolve(a.root, borrow=True)
     return _emit(query.sections(index_dir))
 
 
 def _cmd_read(a: argparse.Namespace) -> int:
     from docsmap import query
-    root, index_dir, _ = _resolve(a.root)
+    # `read` emprunte l'INDEX, mais lit le corps sous `root` — celui de la worktree. Cohérent : l'index
+    # localise (fichier + lignes), la tranche vient toujours du fichier local. Décalage possible si la
+    # worktree a bougé la doc ; c'est exactement ce que l'avertissement stderr annonce.
+    root, index_dir, _ = _resolve(a.root, borrow=True)
     res = query.read(index_dir, root, a.file, a.ref)
     _emit(res)
     return 0 if res.get("ok") else 1
@@ -61,6 +112,10 @@ def _cmd_read(a: argparse.Namespace) -> int:
 
 def _cmd_check(a: argparse.Namespace) -> int:
     from docsmap import query
+
+    # PAS d'emprunt (ni de garde `needs_index`) : `check` est le diagnostic de l'index LOCAL. Répondre avec
+    # celui du principal changerait de sujet — « tu n'as pas d'index ici » deviendrait un verdict vert sur
+    # l'index d'un autre. Il porte déjà son `ok:false` « index absent » honnête.
     root, index_dir, cfg = _resolve(a.root)
     res = query.check(index_dir, root, cfg)
     _emit(res)
@@ -78,18 +133,22 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--force", action="store_true", help="ignore le skip d'idempotence")
     b.set_defaults(func=_cmd_build)
 
+    # `needs_index=True` marque les verbes de LECTURE : ils exigent un index déjà bâti. `main()` les garde
+    # (message actionnable si l'index manque) — vs `build`, qui le bâtit, et `check`, qui diagnostique
+    # l'absence lui-même. `absent_rc` **préserve le code de retour d'aujourd'hui** verbe par verbe : la
+    # garde corrige le MESSAGE, jamais le rc (un consommateur shell `docsmap read x || …` ne bouge pas).
     w = sub.add_parser("where", parents=[common], help="quelle section pour une intention")
     w.add_argument("intent")
     w.add_argument("--top-k", type=int, default=5)
-    w.set_defaults(func=_cmd_where)
+    w.set_defaults(func=_cmd_where, needs_index=True, absent_rc=0)
 
     s = sub.add_parser("sections", parents=[common], help="table des matières (headings + ancres)")
-    s.set_defaults(func=_cmd_sections)
+    s.set_defaults(func=_cmd_sections, needs_index=True, absent_rc=0)
 
     r = sub.add_parser("read", parents=[common], help="imprime la tranche d'une section")
     r.add_argument("file", help="fichier (chemin relatif ou basename)")
     r.add_argument("ref", nargs="?", help="numéro de ligne dans la section OU texte de heading")
-    r.set_defaults(func=_cmd_read)
+    r.set_defaults(func=_cmd_read, needs_index=True, absent_rc=1)   # `read` sortait déjà 1 quand il échoue
 
     c = sub.add_parser("check", parents=[common], help="cohérence + fraîcheur de l'index")
     c.set_defaults(func=_cmd_check)
@@ -98,8 +157,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _borrow_warned
+    _borrow_warned = False  # état par INVOCATION (et non par processus) : `main()` rappelé en test/in-process
     ap = build_parser()
     a = ap.parse_args(argv)
+    # Garde index-absent pour les verbes de lecture : sans elle, `sections` renvoyait `{"sections": [],
+    # "count": 0}` et `where` `{"hits": []}` — un vide TROMPEUR (`read_jsonl` rend `[]` sur fichier absent)
+    # impossible à distinguer d'une doc sans section. `read`, lui, accusait « section introuvable » au lieu
+    # de « pas d'index ». On dégrade proprement : même forme que `check`, rc préservé (`absent_rc`).
+    if getattr(a, "needs_index", False):
+        _, index_dir, _ = _resolve(a.root, borrow=True)
+        if not (index_dir / _sentinel()).is_file():
+            from docsmap.query import ENGINE
+            _emit({"ok": False, "reason": "index absent — lance `docsmap build`", "engine": ENGINE})
+            return int(getattr(a, "absent_rc", 0))
     return a.func(a)
 
 
