@@ -96,8 +96,12 @@ silence honnête, jamais un mensonge. Résolution du répertoire principal : `ro
 `src/docsmap/cli.py:120` (build), `:129` (where), `:135` (sections), `:141` (read), `:152` (check).
 Chaque dispatcher : `_resolve` le contexte, importe paresseusement `build`/`query`, appelle la
 fonction cœur, émet le dict (`_emit`). **Codes retour** : `build`/`where`/`sections` → 0 ; `read` et
-`check` → `0 si res["ok"] else 1` (ils portent un statut exploitable en shell/CI). C'est la
-frontière mince entre l'argparse et le cœur : aucune logique métier ici.
+`check` → `0 si res["ok"] else 1` (ils portent un statut exploitable en shell/CI). Frontière mince entre
+l'argparse et le cœur : aucune logique **métier** ici — une seule décision y vit, et elle est
+load-bearing. `_cmd_build` **n'emprunte jamais** l'index du répertoire principal, parce que `build`
+ÉCRIT dans `index_dir` : emprunter y écrirait l'index de cette worktree par-dessus celui du principal —
+la corruption silencieuse exacte que la garde d'emprunt vise. Les dispatchers de LECTURE, eux, peuvent
+emprunter. Le critère est « ce verbe écrit-il ? », jamais son nom.
 
 ## _emit() / _sentinel() — sérialisation et marqueur de build
 
