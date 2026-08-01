@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -20,8 +19,7 @@ from docsmap import cli
 from docsmap.build import MANIFEST_NAME, build
 from docsmap.config import INDEX_DIRNAME, Config
 from docsmap.core import roots
-
-FIXTURES = Path(__file__).parent / "fixtures"
+from helpers import fake_worktree, seed_docs
 
 READ_CMDS = [
     ["where", "fraicheur"],
@@ -60,32 +58,8 @@ def test_read_verbs_work_once_index_built(repo: Path, capsys):
 
 # --- emprunt d'index en worktree liée ---------------------------------------------------------------
 
-def _fake_worktree(tmp_path: Path, name: str = "essai") -> tuple[Path, Path]:
-    """Fabrique le layout d'une worktree LIÉE **à la main**, sans aucun binaire git :
-
-        principal/.git/worktrees/<name>/commondir   contient `../..`  → principal/.git
-        detachee/.git                               contient `gitdir: <abs>/principal/.git/worktrees/<name>`
-
-    C'est exactement ce qu'écrit `git worktree add` — le tester ainsi garde le cœur stdlib-pur (les tests
-    ne dépendent ni de la présence de git, ni de sa version)."""
-    principal = tmp_path / "principal"
-    detachee = tmp_path / "detachee"
-    gitdir = principal / ".git" / "worktrees" / name
-    gitdir.mkdir(parents=True)
-    (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
-    detachee.mkdir()
-    (detachee / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
-    return principal, detachee
-
-
-def _seed_docs(root: Path) -> None:
-    """Copie la mini-arbo `docs/` d'échantillon sous `root` (le repo jetable de `conftest.repo`, mais à un
-    emplacement choisi — ici les deux racines d'un couple principal/worktree)."""
-    shutil.copytree(FIXTURES / "sample" / "docs", root / "docs")
-
-
 def test_main_worktree_root_resolves_linked_worktree(tmp_path: Path):
-    principal, detachee = _fake_worktree(tmp_path)
+    principal, detachee = fake_worktree(tmp_path)
     assert roots.main_worktree_root(detachee) == principal.resolve()
 
 
@@ -107,8 +81,8 @@ def test_main_worktree_root_is_none_on_anything_unexpected(tmp_path: Path, wreck
 def test_read_verb_borrows_main_index_from_worktree(tmp_path: Path, capsys):
     """LE TROU REFERMÉ : dans une worktree sans index (cas par défaut, les index sont gitignorés), un verbe
     de lecture répond en empruntant l'index du principal — et l'annonce sur stderr."""
-    principal, detachee = _fake_worktree(tmp_path)
-    _seed_docs(principal)
+    principal, detachee = fake_worktree(tmp_path)
+    seed_docs(principal)
     build(principal, principal / INDEX_DIRNAME, Config())
     assert not (detachee / INDEX_DIRNAME).exists()        # la worktree n'a hérité de rien : c'est le défaut
 
@@ -123,8 +97,8 @@ def test_read_verb_borrows_main_index_from_worktree(tmp_path: Path, capsys):
 def test_borrow_warning_is_emitted_once(tmp_path: Path, capsys):
     """`main()` résout deux fois (garde `needs_index`, puis le handler) : sans la garde de premier appel,
     l'avertissement sortirait en double."""
-    principal, detachee = _fake_worktree(tmp_path)
-    _seed_docs(principal)
+    principal, detachee = fake_worktree(tmp_path)
+    seed_docs(principal)
     build(principal, principal / INDEX_DIRNAME, Config())
 
     cli.main(["sections", "--root", str(detachee)])
@@ -135,11 +109,11 @@ def test_build_never_borrows_in_worktree(tmp_path: Path, capsys):
     """L'anti-régression qui compte : un verbe qui ÉCRIT n'emprunte jamais — il écrirait l'index de la
     feature dans le répertoire principal (corruption silencieuse de celui de `dev`). Le critère est
     « le verbe écrit-il dans `index_dir` ? », jamais son nom."""
-    principal, detachee = _fake_worktree(tmp_path)
-    _seed_docs(principal)
+    principal, detachee = fake_worktree(tmp_path)
+    seed_docs(principal)
     build(principal, principal / INDEX_DIRNAME, Config())
     avant = (principal / INDEX_DIRNAME / MANIFEST_NAME).read_bytes()
-    _seed_docs(detachee)                                  # la worktree a bien une doc à indexer
+    seed_docs(detachee)                                  # la worktree a bien une doc à indexer
 
     rc = cli.main(["build", "--root", str(detachee)])
     capsys.readouterr()
@@ -151,8 +125,8 @@ def test_build_never_borrows_in_worktree(tmp_path: Path, capsys):
 def test_check_never_borrows_in_worktree(tmp_path: Path, capsys):
     """`check` n'emprunte pas non plus : il répondrait vert sur l'index d'un AUTRE répertoire. Sur une
     worktree sans index, le verdict honnête reste « index absent »."""
-    principal, detachee = _fake_worktree(tmp_path)
-    _seed_docs(principal)
+    principal, detachee = fake_worktree(tmp_path)
+    seed_docs(principal)
     build(principal, principal / INDEX_DIRNAME, Config())
 
     rc = cli.main(["check", "--root", str(detachee)])
@@ -163,7 +137,7 @@ def test_check_never_borrows_in_worktree(tmp_path: Path, capsys):
 
 def test_no_borrow_when_main_has_no_index_either(tmp_path: Path, capsys):
     """Rien à emprunter ⇒ le message honnête, mot pour mot. On ne remplace pas un silence par un mensonge."""
-    _, detachee = _fake_worktree(tmp_path)
+    _, detachee = fake_worktree(tmp_path)
     rc = cli.main(["sections", "--root", str(detachee)])
     cap = capsys.readouterr()
     assert rc == 0

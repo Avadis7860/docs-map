@@ -48,6 +48,45 @@ def _warn_borrow(main_root: Path) -> None:
     print("  → ne voit pas la doc de cette worktree ; `docsmap build` pour l'à-jour", file=sys.stderr)
 
 
+_STALE_CAP = 5      # fichiers nommés par catégorie ; le reste est COMPTÉ, jamais tu (invariant maison)
+
+
+def _fmt_files(paths: list[str]) -> str:
+    """Liste bornée : au plus `_STALE_CAP` chemins, puis le compte du reste. Un cap qui ne s'annonce pas
+    est un mensonge par omission — le même invariant que `check`, qui ne rend jamais un vert partiel."""
+    rest = len(paths) - _STALE_CAP
+    head = ", ".join(paths[:_STALE_CAP])
+    return f"{head} … +{rest} autre(s)" if rest > 0 else head
+
+
+def _warn_stale(fresh: dict) -> None:
+    """Annonce la péremption de l'index sur **stderr** — même contrat que `_warn_borrow` : le JSON de
+    stdout n'est pas touché (`docsmap-index-v1` est un contrat inter-consommateurs, un champ de plus = un
+    bump = un rebuild d'index partout).
+
+    Pourquoi les verbes de LECTURE et pas seulement `check` (défaut mesuré le 2026-08-01, axe QE) : `check`
+    savait déjà tout, mais il n'est prescrit nulle part dans la règle anti-archéologie — les agents lisent
+    par `where`/`sections`/`read`, qui servaient leurs tranches avec l'autorité d'un index et 0 octet sur
+    stderr. Un faux-positif coûte plus cher qu'une absence : il supprime le doute.
+
+    Porte sur l'**état de l'index**, pas sur la réponse rendue : un fichier jamais indexé (9 des 17 périmés
+    constatés) n'apparaît dans aucun hit — le restreindre aux fichiers cités serait muet là où le silence
+    est le plus dangereux."""
+    if "files" not in fresh or fresh.get("ok"):     # index absent (déjà dit ailleurs) ou frais → silence
+        return
+    cats = (("∅", "jamais indexé(s)", fresh["unindexed"]),
+            ("≠", "modifié(s) depuis le build", fresh["drifted"]),
+            ("–", "disparu(s) du disque", fresh["removed"]))
+    resume = [f"{len(v)} {label}" for _, label, v in cats if v]
+    if not fresh["contract_ok"]:
+        resume.append("contrat d'index périmé")
+    print(f"⚠ index périmé — {', '.join(resume)}", file=sys.stderr)
+    for sigil, _, v in cats:
+        if v:
+            print(f"  {sigil} {_fmt_files(v)}", file=sys.stderr)
+    print("  → `docsmap build` pour l'à-jour", file=sys.stderr)
+
+
 def _resolve(root_opt: str | None, *, borrow: bool = False) -> tuple[Path, Path, Config]:
     """Résout (racine, dossier d'index, config) pour toute sous-commande.
 
@@ -166,11 +205,20 @@ def main(argv: list[str] | None = None) -> int:
     # impossible à distinguer d'une doc sans section. `read`, lui, accusait « section introuvable » au lieu
     # de « pas d'index ». On dégrade proprement : même forme que `check`, rc préservé (`absent_rc`).
     if getattr(a, "needs_index", False):
-        _, index_dir, _ = _resolve(a.root, borrow=True)
+        root, index_dir, cfg = _resolve(a.root, borrow=True)
         if not (index_dir / _sentinel()).is_file():
             from docsmap.query import ENGINE
             _emit({"ok": False, "reason": "index absent — lance `docsmap build`", "engine": ENGINE})
             return int(getattr(a, "absent_rc", 0))
+        # Fraîcheur : un index périmé se servait en SILENCE (2026-08-01, axe QE — 17 fichiers sur 92 dans
+        # 6 repos). Point d'appel unique, ici : l'index est déjà résolu, et les 3 verbes de lecture y
+        # passent tous → une seule émission par invocation, sans la câbler verbe par verbe.
+        # Index EMPRUNTÉ ⇒ on se tait : hacher la doc de cette worktree contre le manifest du répertoire
+        # principal rendrait tout le diff de la feature « périmé », par-dessus un avertissement qui dit
+        # déjà exactement cela.
+        if not _borrow_warned:
+            from docsmap import query
+            _warn_stale(query.freshness(index_dir, root, cfg))
     return a.func(a)
 
 

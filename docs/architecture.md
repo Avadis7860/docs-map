@@ -26,6 +26,10 @@ le choix de sobriété : corpus curé et petit, pas une lib tierce de milliers d
 - `read <file> [ref]` — imprime la tranche d'une section (ref = numéro de ligne ou texte de heading).
 - `check` — cohérence + fraîcheur : re-hache les sources, signale les fichiers `stale` / `removed`.
 
+Les trois verbes de lecture **annoncent la péremption sur stderr** (jamais dans le JSON, cf. Schéma figé) :
+fichiers jamais indexés `∅`, modifiés depuis le build `≠`, disparus `–`. `check` n'est prescrit nulle part
+dans la règle anti-archéologie — la fraîcheur doit donc arriver à qui ne l'a pas demandée.
+
 ## Schéma figé (contrat)
 
 `sections.jsonl` et les signatures du CLI sont un **contrat inter-consommateurs** (`docsmap-index-v1`). On

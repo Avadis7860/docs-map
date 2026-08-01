@@ -31,14 +31,36 @@ basename. Cible trouvée → lit le fichier et renvoie `{ok:true, ...loc, text}`
 `start_line..end_line`). Sinon `{ok:false, reason, candidates}` (les sections du fichier). C'est
 l'étape de **pull** : on tire le corps seulement après avoir localisé via `where`/`sections`.
 
+## freshness() — l'état de péremption brut (source unique du calcul)
+
+`src/docsmap/query.py:78` · appelé par `check()` **et** par `cli.main()` (le signal de péremption).
+Entrées : `index_dir, root, cfg`. Re-hache les sources courantes (`source_files` + `sha_text`) et compare
+aux `file_hashes` du manifest. Sortie **interne** :
+`{ok, files, unindexed, drifted, removed, contract_ok, engine}` — ou le verdict `{ok:false, reason}` d'un
+index absent/illisible, reconnaissable à l'**absence de la clé `files`** (c'est le discriminant des deux
+appelants). Manifest absent → « index absent — lance `docsmap build` » ; JSON cassé → « manifest illisible ».
+
+Trois catégories **délibérément distinctes**, parce qu'elles ne coûtent pas la même chose au lecteur :
+
+- `unindexed` — sur disque, **jamais** dans l'index : le fichier est **absent** de toute réponse (silence) ;
+- `drifted` — indexé mais modifié depuis : les **lignes servies** pour lui sont fausses (faux-positif) ;
+- `removed` — indexé, disparu du disque : l'index sert les sections d'un fichier qui n'existe plus.
+
+Le calcul de fraîcheur vit **ici et nulle part ailleurs** : `check` le formate, `cli._warn_stale` le rend.
+Coût mesuré : 46 fichiers / 310 Ko re-hachés ≈ **1 ms** — assez bon marché pour tourner à *chaque* verbe de
+lecture, ce qui est tout l'objet du signal.
+
 ## check() — cohérence + fraîcheur (jamais faux-complet)
 
-`src/docsmap/query.py:78` · appelé par `cli._cmd_check` (verbe `docsmap check`).
-Entrées : `index_dir, root, cfg`. Re-hache les sources courantes (`source_files` + `sha_text`) et
-compare aux `file_hashes` du manifest. Sortie : `{ok, files, engine}` + `stale` (sources modifiées),
-`removed` (indexées mais disparues), `reason` si le `contract_version` a changé. `ok` seulement si
-aucun `stale`/`removed` et contrat à jour. **Invariant : jamais de cap silencieux** — un décalage est
-toujours signalé, pas masqué. Manifest absent/illisible → `ok:false` avec consigne de rebuild.
+`src/docsmap/query.py:109` · appelé par `cli._cmd_check` (verbe `docsmap check`).
+Entrées : `index_dir, root, cfg`. **Formateur de `freshness()`** — sortie inchangée depuis la genèse :
+`{ok, files, engine}` + `stale` (`unindexed` + `drifted` **aplatis** et triés), `removed`, `reason` si le
+`contract_version` a changé. `ok` seulement si aucun `stale`/`removed` et contrat à jour. **Invariant :
+jamais de cap silencieux** — un décalage est toujours signalé, pas masqué.
+
+Pourquoi `stale` reste aplati alors que `freshness` distingue : le schéma et les signatures sont un
+contrat inter-consommateurs (`docsmap-index-v1`), les séparer ici coûterait un bump et un rebuild d'index
+partout pour un gain nul. C'est le **signal stderr** qui porte la distinction, pas l'enveloppe JSON.
 
 ## Zones non détaillées
 
