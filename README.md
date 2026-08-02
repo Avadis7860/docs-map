@@ -37,9 +37,21 @@ minuscule, déterministe, offline. `where` fait un ranking lexical borné sur ce
 du contenu profond relève de l'escalade FTS (non implémentée : le corpus visé est curé et petit). Schéma
 d'index **figé** — cf. `docs/architecture.md`.
 
+## Un index périmé ne se sert pas en silence
+
+Chaque verbe de lecture émet sur **stderr** un signal de péremption (`∅` jamais indexé · `≠` modifié depuis
+le build · `–` disparu du disque) sans toucher au JSON de stdout, qui est un contrat inter-consommateurs.
+`docsmap check` répond à la demande ; le signal, lui, part **tout seul** — parce que personne ne tape
+`check` avant de poser une question, et qu'une adresse fausse coûte plus cher qu'une absence : elle
+supprime le doute qui aurait déclenché la vérification.
+
 ## Configuration
 
-Optionnelle : `.docsmap.toml` à la racine du repo cible (défauts : `docs/**/*.md`). Cf. l'échantillon commenté.
+Optionnelle : `.docsmap.toml` à la racine du repo cible (défauts : `docs/**/*.md`). Cf. l'échantillon
+commenté. `extra` inclut la prose **hors `docs/`** — pense au **README racine** : hors index, il devient
+invisible à `where`, donc jamais relu, donc libre de dériver.
+
+Évolutions : [`CHANGELOG`](./CHANGELOG.md).
 
 ## Licence
 

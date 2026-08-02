@@ -12,4 +12,6 @@ docs = "docs"
 glob = "**/*.md"
 
 # Fichiers markdown SUPPLÉMENTAIRES hors `docs` à inclure (ex. le README racine). Vide par défaut.
-extra = []
+# Ce repo s'applique son propre exemple : la porte d'entrée était hors index, donc invisible à
+# `docsmap where` et jamais relue — c'est ainsi que les READMEs de la famille ont dérivé.
+extra = ["README.md"]
