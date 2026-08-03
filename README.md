@@ -1,62 +1,74 @@
 # docs-map
 
-**Index de doc markdown déterministe et interrogeable par un agent.** Découpe la prose d'un repo
-(`docs/**/*.md`) en **sections ancrées** (heading → plage de lignes) et répond « quelle section pour
-`<intention>` ? » — pour qu'un worker (IA ou humain) lise **la bonne tranche** au lieu d'ingérer tout
-`docs/`. 5ᵉ frère de code-map / front-map ; **cœur stdlib-pur, aucune dépendance**.
+> A **deterministic, agent-queryable index of markdown prose.** It splits a repository's documentation
+> (`docs/**/*.md`) into **anchored sections** (heading → line range) and answers "which section covers
+> `<intent>`?" — so a reader, human or AI, opens **the right slice** instead of ingesting all of `docs/`.
 
-## Pourquoi
+**Stdlib-pure core, zero dependencies.**
 
-Un `CLAUDE.md` mince pointe `docs/` — mais si le worker lit ces fichiers **en bloc** pour s'orienter, il
-repart en surcharge de contexte. docs-map applique à la prose la doctrine que le vault applique déjà au
-code (`code-map`) et à la doc tierce (`catalogs`) : **interroge, ne lis pas tout**.
+## Why
 
-## Installation
+A thin `CLAUDE.md` (or `CONTRIBUTING.md`, or any entry-point doc) points at `docs/`. But if the reader
+loads those files **wholesale** just to get oriented, it starts out already drowning in context. docs-map
+applies to prose the discipline that indexing tools already apply to code: **query it, don't read all of
+it.**
+
+## What this is *not*
+
+- **Not a full-text search engine.** It indexes headings and the first line of each section — not the
+  bodies. Deep-content search is a different problem and deliberately out of scope.
+- **Not a documentation generator.** It never writes your prose, never reformats it, never moves it.
+- **Not a prose linter.** It has no opinion on your writing. It only tells you where things are.
+- **Not a service.** No server, no port, no network, no telemetry. It writes files and exits.
+- **Not a code index.** For symbols and call graphs see [`code-map`](https://github.com/Avadis7860/code-map);
+  for design-system truth see [`front-map`](https://github.com/Avadis7860/front-map).
+
+## Install
 
 ```bash
-pip install -e .            # cœur seul (zéro dépendance)
+pip install -e .            # core only (zero dependencies)
 pip install -e '.[dev]'     # + pytest / ruff / mypy
 ```
 
 ## Usage
 
 ```bash
-docsmap build                            # (re)construit l'index sous .docsmap/ (incrémental par hash)
-docsmap where "modèle d'adaptateurs"     # → fichier:lignes de la section la plus pertinente
-docsmap sections                         # table des matières (headings + ancres)
-docsmap read docs/architecture.md "Frontières"   # imprime la tranche d'une section
-docsmap check                            # cohérence + fraîcheur (stale signalé)
+docsmap build                            # (re)build the index under .docsmap/ (incremental by hash)
+docsmap where "adapter model"            # → file:lines of the most relevant section
+docsmap sections                         # table of contents (headings + anchors)
+docsmap read docs/architecture.md "Boundaries"   # print one section's slice
+docsmap check                            # consistency + freshness (stale entries reported)
 ```
 
-`--root <repo>` cible un autre repo ; sinon la racine est repérée par `.docsmap.toml` / `.git`.
+`--root <repo>` targets another repository; otherwise the root is found via `.docsmap.toml` or `.git`.
 
-## Modèle : carte + ancre
+## The model: map plus anchor
 
-docs-map n'indexe **que les headings + la 1re ligne** de chaque section (pas le corps intégral) → index
-minuscule, déterministe, offline. `where` fait un ranking lexical borné sur ce vocabulaire. Une requête sur
-du contenu profond relève de l'escalade FTS (non implémentée : le corpus visé est curé et petit). Schéma
-d'index **figé** — cf. `docs/architecture.md`.
+docs-map indexes **only headings and the first line** of each section, never the full body. The result is
+a tiny, deterministic, offline index. `where` runs a bounded lexical ranking over that vocabulary. Querying
+deep content would require full-text escalation, which is not implemented — the corpus this targets is
+curated and small. The index schema is **frozen**; see `docs/architecture.md`.
 
-## Un index périmé ne se sert pas en silence
+## A stale index is never served silently
 
-Chaque verbe de lecture émet sur **stderr** un signal de péremption (`∅` jamais indexé · `≠` modifié depuis
-le build · `–` disparu du disque) sans toucher au JSON de stdout, qui est un contrat inter-consommateurs.
-`docsmap check` répond à la demande ; le signal, lui, part **tout seul** — parce que personne ne tape
-`check` avant de poser une question, et qu'une adresse fausse coûte plus cher qu'une absence : elle
-supprime le doute qui aurait déclenché la vérification.
+Every read verb emits a staleness signal on **stderr** (`∅` never indexed · `≠` modified since the build ·
+`–` gone from disk) without touching the JSON on stdout, which is a contract for downstream consumers.
+`docsmap check` answers on demand; the signal goes out **by itself** — because nobody runs `check` before
+asking a question, and a wrong address costs more than a missing one: it removes the doubt that would have
+triggered a verification.
 
 ## Configuration
 
-Optionnelle : `.docsmap.toml` à la racine du repo cible (défauts : `docs/**/*.md`). Cf. l'échantillon
-commenté. `extra` inclut la prose **hors `docs/`** — pense au **README racine** : hors index, il devient
-invisible à `where`, donc jamais relu, donc libre de dériver.
+Optional: a `.docsmap.toml` at the root of the target repo (defaults to `docs/**/*.md`). See the commented
+sample. The `extra` key pulls in prose **outside `docs/`** — think of the root README: left out of the
+index it becomes invisible to `where`, so it is never re-read, so it is free to drift.
 
-Évolutions : [`CHANGELOG`](./CHANGELOG.md).
+Changes: [`CHANGELOG`](./CHANGELOG.md).
 
 ## Licence
 
-**Apache-2.0** — voir [`LICENSE`](./LICENSE) et [`NOTICE`](./NOTICE).
+**Apache-2.0** — see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE).
 
-Installation, exécution, modification et redistribution sont accordées, y compris pour un usage
-commercial. La §6 ne concède aucun droit sur le **nom** ; la clause de brevets (§3) accorde les brevets
-nécessaires et se retire de plein droit contre qui attaque le projet en contrefaçon.
+Installation, use, modification and redistribution are granted, including for commercial use. Section 6
+grants no rights over the **name**; the patent clause (section 3) grants the patents needed to use the
+work and terminates automatically for anyone who sues the project for patent infringement.
